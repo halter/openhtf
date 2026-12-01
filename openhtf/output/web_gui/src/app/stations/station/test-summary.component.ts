@@ -25,7 +25,7 @@ import { ConfigService } from '../../core/config.service';
 import { FlashMessageService } from '../../core/flash-message.service';
 import { logLevels } from '../../shared/models/log-record.model';
 import { Phase, PhaseStatus } from '../../shared/models/phase.model';
-import { OutcomeDetail, TestState, TestStatus } from '../../shared/models/test-state.model';
+import { INTERCEPT_CODE, OutcomeDetail, TestState, TestStatus } from '../../shared/models/test-state.model';
 import { ProgressBarComponent } from '../../shared/progress-bar.component';
 import { getStationBaseUrl } from '../../shared/util';
 
@@ -52,12 +52,14 @@ const PANEL_LABELS: {[lang in FaultPanelLanguage]: {[key: string]: string}} = {
   en: {
     header: 'TEST FAILED — ACTION REQUIRED',
     headerDutFail: 'TEST FAILED — UNIT DID NOT MEET SPEC',
+    interceptHeader: 'INTERCEPT — SET THIS UNIT ASIDE',
     whatToDo: 'What to do',
     escalateHint: `Steps didn't fix it? This raises an incident with the on-call team.`,
     escalateSending: 'Reporting…',
     escalateSent: '✓ Issue reported',
     escalateError: `✕ Couldn't report — tap to retry`,
     escalateIdle: 'Report Issue',
+    supportQrHint: `Steps above didn't fix it? Ask an engineer to scan Halter's support QR code (Report a problem, top of the screen).`,
     unexpectedError: 'Unexpected error',
     unexpectedHint: `This isn't a known fault. Let Halter know so engineering can add a fix.`,
     reportSending: 'Sending…',
@@ -69,12 +71,14 @@ const PANEL_LABELS: {[lang in FaultPanelLanguage]: {[key: string]: string}} = {
   th: {
     header: 'การทดสอบล้มเหลว — ต้องดำเนินการ',
     headerDutFail: 'การทดสอบล้มเหลว — ชิ้นงานไม่ผ่านเกณฑ์',
+    interceptHeader: 'INTERCEPT — แยกชิ้นงานนี้ไว้',
     whatToDo: 'สิ่งที่ต้องทำ',
     escalateHint: 'ทำตามขั้นตอนแล้วยังไม่หาย? ปุ่มนี้จะแจ้งเหตุไปยังทีมออนคอล',
     escalateSending: 'กำลังรายงาน…',
     escalateSent: '✓ รายงานแล้ว',
     escalateError: '✕ รายงานไม่สำเร็จ — แตะเพื่อลองใหม่',
     escalateIdle: 'รายงานปัญหา',
+    supportQrHint: 'ทำตามขั้นตอนด้านบนแล้วยังไม่หาย? ให้วิศวกรสแกนคิวอาร์โค้ดแจ้งปัญหาของ Halter (ปุ่ม แจ้งปัญหา ด้านบนของหน้าจอ)',
     unexpectedError: 'ข้อผิดพลาดที่ไม่รู้จัก',
     unexpectedHint: 'ไม่ใช่ข้อผิดพลาดที่รู้จัก แจ้ง Halter เพื่อให้วิศวกรเพิ่มวิธีแก้ไข',
     reportSending: 'กำลังส่ง…',
@@ -92,6 +96,7 @@ const PANEL_LABELS: {[lang in FaultPanelLanguage]: {[key: string]: string}} = {
 })
 export class TestSummaryComponent implements OnChanges {
   @Input() test: TestState;
+  @Input() hasIncidentQr = false;
   @ViewChild(ProgressBarComponent) progressBar: ProgressBarComponent;
 
   // Expose the enum to the template.
@@ -106,8 +111,7 @@ export class TestSummaryComponent implements OnChanges {
   // OutcomeDetail object: the station data is re-polled periodically and
   // makeTest rebuilds fresh OutcomeDetail instances each time, so an
   // object-keyed map would lose the spinner/sent/error state on the next poll
-  // (the button would visibly revert). Two independent maps: one per action
-  // (report an unknown fault vs escalate a known fault whose steps didn't help).
+  // (the button would visibly revert).
   private reportStatuses = new Map<string, ReportStatus>();
   private escalateStatuses = new Map<string, ReportStatus>();
 
@@ -121,9 +125,24 @@ export class TestSummaryComponent implements OnChanges {
   // (e.g. the station service restarting on a deploy), not a fault, so its
   // details must not surface as an operator action.
   get showFaultPanel(): boolean {
-    return !!(this.test && this.test.outcomeDetails &&
-              this.test.outcomeDetails.length &&
-              this.test.status !== TestStatus.aborted);
+    return this.faultDetails.length > 0 && this.test.status !== TestStatus.aborted;
+  }
+
+  // A unit intercepted at the start trigger ends ABORTED (nothing was tested), so the panel ignores the status.
+  get showInterceptPanel(): boolean {
+    return this.interceptDetails.length > 0;
+  }
+
+  get interceptDetails(): OutcomeDetail[] {
+    return this.outcomeDetails.filter(detail => detail.code === INTERCEPT_CODE);
+  }
+
+  get faultDetails(): OutcomeDetail[] {
+    return this.outcomeDetails.filter(detail => detail.code !== INTERCEPT_CODE);
+  }
+
+  private get outcomeDetails(): OutcomeDetail[] {
+    return (this.test && this.test.outcomeDetails) || [];
   }
 
   /**
@@ -151,10 +170,9 @@ export class TestSummaryComponent implements OnChanges {
     });
   }
 
-  // Whether any detail on this panel can be notified/escalated. Header wording only.
+  // Whether any detail on this panel can be notified. Header wording only.
   get anyNotifiable(): boolean {
-    return !!(this.test && this.test.outcomeDetails &&
-              this.test.outcomeDetails.some(detail => detail.notifiable));
+    return this.faultDetails.some(detail => detail.notifiable);
   }
 
   // Stable identity for a fault detail across re-polls (object identity is not).
@@ -223,11 +241,6 @@ export class TestSummaryComponent implements OnChanges {
     this._submitFault(detail, '/fault-report', this.reportStatuses);
   }
 
-  /**
-   * Escalate a KNOWN fault whose remediation steps did not resolve it. Distinct
-   * from reportFault: this goes to the /fault-escalate relay, which raises a
-   * higher-priority alert (a PagerDuty incident) rather than a routine report.
-   */
   escalateFault(detail: OutcomeDetail) {
     this._submitFault(detail, '/fault-escalate', this.escalateStatuses);
   }
@@ -237,7 +250,7 @@ export class TestSummaryComponent implements OnChanges {
   }
 
   /**
-   * Shared submit for both report and escalate. While the request is in flight
+   * Submit a fault report. While the request is in flight
    * the button shows a spinner and is disabled; the result (sent / error) is
    * shown inline so the operator stops clicking. On error the button re-enables
    * so they can retry.

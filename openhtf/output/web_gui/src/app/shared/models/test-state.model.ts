@@ -41,6 +41,9 @@ export class PlugDescriptor { mro: string[]; }
 // TestRecord.outcome_details). Halter uses this to surface an operator-facing
 // fault code + remediation on a failed test; see the operator fault panel in
 // test-summary.component.
+// Wire contract with hardware_test_framework services/intercept.py INTERCEPT_CODE.
+export const INTERCEPT_CODE = 'INTERCEPT';
+
 export interface OutcomeDetail {
   code: string;
   issue: string;     // what went wrong (text before the "What to do:" marker)
@@ -67,6 +70,8 @@ export class TestState {
   // Generic, optional label shown in the results/history panel (e.g. ICT 6up slot
   // number). Null when the test plan didn't set metadata['label'].
   label: string|null;
+  statusLabel: string|null;
+  statusLabelColor: string|null;
   logs: LogRecord[];
   outcomeDetails: OutcomeDetail[];
   phases: Phase[];

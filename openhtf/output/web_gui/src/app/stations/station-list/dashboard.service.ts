@@ -56,6 +56,7 @@ interface RawStation {
   lockout_last_updated_by?: string|null;
   lockout_last_updated_at?: string|null;
   lockout_unlock_progress?: RawLockoutUnlockProgress|null;
+  incident_report_qr?: string|null;
 }
 
 interface RawLockoutUnlockProgress {
@@ -140,6 +141,7 @@ export class DashboardService extends Subscription {
         ddnsStatus: DashboardService.parseDdnsStatus(rawStation.ddns_status),
         host: rawStation.host,
         hostPort,
+        incidentReportQr: rawStation.incident_report_qr || null,
         label: DashboardService.getStationLabel(rawStation),
         lockoutLastUpdatedAt: rawStation.lockout_last_updated_at != null ?
             rawStation.lockout_last_updated_at :
